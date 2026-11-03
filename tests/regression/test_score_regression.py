@@ -13,13 +13,11 @@ Golden data approach:
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
-from src.geo.geo_checker import _calculate_geo_score, check_geo
+from src.geo.geo_checker import _calculate_geo_score
 from src.parser.content_parser import parse_content
-
 
 FIXTURES_DIR = Path(__file__).parent.parent / "fixtures" / "html"
 
@@ -94,7 +92,8 @@ class TestScoreRegressionWithFixtures:
         result = _calculate_geo_score(parsed, mock_ai_access_allow_all, [])
 
         # Expected: Grade C or D (40-74)
-        assert 40 <= result["total"] < 75, f"Average fixture scored {result['total']}, expected 40-74"
+        total = result["total"]
+        assert 40 <= total < 75, f"Average fixture scored {total}, expected 40-74"
         assert result["grade"] in ("C", "D"), f"Expected grade C or D, got {result['grade']}"
 
     def test_poor_geo_fixture(self, mock_ai_access_allow_all):
@@ -164,8 +163,24 @@ class TestScoreConsistency:
 
         # Test at grade boundaries
         test_cases = [
-            ({"gptbot": "allow", "claudebot": "allow", "perplexitybot": "allow", "google_extended": "allow"}, "accessibility"),
-            ({"gptbot": "disallow", "claudebot": "allow", "perplexitybot": "allow", "google_extended": "allow"}, "one_blocked"),
+            (
+                {
+                    "gptbot": "allow",
+                    "claudebot": "allow",
+                    "perplexitybot": "allow",
+                    "google_extended": "allow",
+                },
+                "accessibility",
+            ),
+            (
+                {
+                    "gptbot": "allow",
+                    "claudebot": "allow",
+                    "perplexitybot": "disallow",
+                    "google_extended": "allow",
+                },
+                "one_blocked",
+            ),
         ]
 
         for access_pattern, label in test_cases:
@@ -216,7 +231,9 @@ class TestScoreRangeInvariants:
         base_score = _calculate_geo_score(base_parsed, ai_access, [])
         enhanced_score = _calculate_geo_score(enhanced_parsed, ai_access, [])
 
-        assert enhanced_score["breakdown"]["quality"]["score"] >= base_score["breakdown"]["quality"]["score"]
+        enhanced_quality = enhanced_score["breakdown"]["quality"]["score"]
+        base_quality = base_score["breakdown"]["quality"]["score"]
+        assert enhanced_quality >= base_quality
 
     def test_blocking_crawlers_always_decreases_accessibility(self):
         """Blocking AI crawlers should always decrease accessibility score."""
@@ -239,18 +256,31 @@ class TestScoreRangeInvariants:
         }
 
         one_blocked = {
+            "gptbot": "allow",
+            "claudebot": "allow",
+            "perplexitybot": "disallow",
+            "google_extended": "allow",
+            "meta_robots": {"noindex": False, "nofollow": False},
+            "x_robots_tag": {"noindex": False, "nofollow": False},
+        }
+        training_blocked = {
             "gptbot": "disallow",
             "claudebot": "allow",
             "perplexitybot": "allow",
-            "google_extended": "allow",
+            "google_extended": "disallow",
             "meta_robots": {"noindex": False, "nofollow": False},
             "x_robots_tag": {"noindex": False, "nofollow": False},
         }
 
         all_allowed_score = _calculate_geo_score(parsed, all_allowed, [])
         one_blocked_score = _calculate_geo_score(parsed, one_blocked, [])
+        training_score = _calculate_geo_score(parsed, training_blocked, [])
 
-        assert one_blocked_score["breakdown"]["accessibility"]["score"] < all_allowed_score["breakdown"]["accessibility"]["score"]
+        one_access = one_blocked_score["breakdown"]["accessibility"]["score"]
+        all_access = all_allowed_score["breakdown"]["accessibility"]["score"]
+        training_access = training_score["breakdown"]["accessibility"]["score"]
+        assert one_access < all_access
+        assert training_access == all_access
 
     def test_noindex_severely_impacts_score(self):
         """noindex should have significant negative impact."""
@@ -321,7 +351,7 @@ class TestGoldenScores:
         # Golden values (update if algorithm changes intentionally)
         assert result["breakdown"]["accessibility"]["score"] == 40
         assert result["breakdown"]["structure"]["score"] == 0
-        # Quality gets base points: 3 (readability default) + content_ratio + pronoun_clarity defaults
+        # Quality base: readability default + content ratio + pronoun clarity
         # Actual value is 8 based on current algorithm
         assert result["breakdown"]["quality"]["score"] == 8
         assert result["total"] == 48
@@ -369,7 +399,7 @@ class TestGoldenScores:
         # Structure: 8 (5 headings) + 7 (2 lists) + 8 (schema) + 2 (breadcrumb) = 25
         assert result["breakdown"]["structure"]["score"] >= 20
 
-        # Quality: 6 (readability) + 3 (5 entities) + 4 (2 definitions) + 4 (content ratio) + 4 (quotable) = 21+
+        # Quality: readability + entities + definitions + ratio + quotable
         assert result["breakdown"]["quality"]["score"] >= 15
 
         # Total should be B grade

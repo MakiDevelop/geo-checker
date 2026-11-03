@@ -100,7 +100,17 @@ _MIGRATIONS = (
 )
 
 _ISSUE_MESSAGES = {
-    "crawlers_blocked": "AI crawlers are blocked by robots.txt",
+    "crawlers_blocked": "Search or user-triggered crawlers are blocked by robots.txt",
+    "inverted_crawler_policy": (
+        "Training is allowed while search or user-triggered crawlers are blocked"
+    ),
+    "gemini_grounding_risk": (
+        "Training opt-out has no explicit Google-Extended rule "
+        "(Gemini Apps grounding, planned 2027)"
+    ),
+    "content_signal_ai_input": (
+        "Content-Signal ai-input=no asks live AI answers not to use this page"
+    ),
     "noindex_set": "Page has noindex directive - AI cannot index",
     "no_schema": "No Schema.org structured data found",
     "weak_entry": "Weak narrative entry (missing H1/H2 or meta description)",

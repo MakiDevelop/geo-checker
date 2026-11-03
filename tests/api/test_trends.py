@@ -166,6 +166,13 @@ def test_fixes_endpoint_returns_fix_snippets(client, reset_rate_limiter) -> None
     """Completed jobs should expose copy-pasteable fixes."""
     job_id = "e" * 32
     result = _sample_result()
+    result["geo"]["ai_crawler_access"]["crawlers"]["perplexitybot"] = {
+        "status": "disallow",
+        "display": "PerplexityBot",
+        "vendor": "Perplexity",
+        "purpose": "search",
+        "category": "search",
+    }
     result["geo"]["ai_crawler_access"]["meta_robots"] = {
         "content": "noindex, nofollow",
         "noindex": True,

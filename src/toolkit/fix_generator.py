@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from src.geo.geo_checker import _penalizes_citation
 from src.toolkit.robots_generator import generate_robots_txt
 from src.toolkit.schema_generator import generate_all_schemas, schemas_to_html
 
@@ -166,7 +167,7 @@ def _blocked_crawlers(geo_result: dict) -> list[dict]:
     ai_access = geo_result.get("ai_crawler_access", {})
     blocked = []
     for crawler_key, info in ai_access.get("crawlers", {}).items():
-        if info.get("status") == "disallow":
+        if info.get("status") == "disallow" and _penalizes_citation(crawler_key, info):
             blocked.append(
                 {
                     "crawler_key": crawler_key,

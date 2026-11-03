@@ -130,7 +130,14 @@ def _sample_ui_result(url: str, *, score: int = 68, grade: str = "C") -> dict:
                         "display": "GPTBot",
                         "vendor": "OpenAI",
                         "purpose": "both",
-                    }
+                    },
+                    "perplexitybot": {
+                        "status": "disallow",
+                        "display": "PerplexityBot",
+                        "vendor": "Perplexity",
+                        "purpose": "search",
+                        "category": "search",
+                    },
                 },
                 "meta_robots": {"content": "", "noindex": False, "nofollow": False},
                 "x_robots_tag": {"value": "", "noindex": False, "nofollow": False},
@@ -166,6 +173,24 @@ def test_results_page_renders_trend_and_fix_snippets(
 
     baseline = _sample_ui_result(url, score=68, grade="C")
     improved = _sample_ui_result(url, score=80, grade="B")
+    improved["geo"]["ai_crawler_access"]["training_preference"] = {
+        "status": "opt_out",
+        "gemini_grounding_risk": True,
+    }
+    improved["geo"]["ai_crawler_access"]["content_signals"] = {
+        "present": True,
+        "search": "yes",
+        "ai_input": "no",
+        "ai_train": "no",
+        "use": "reference",
+        "conflict": True,
+    }
+    improved["geo"]["extended_metrics"]["web_bot_auth"] = {"found": False}
+    improved["geo"]["extended_metrics"]["llms_txt"] = {
+        "found": False,
+        "score": 0,
+        "max_score": 1,
+    }
     _write_result_file(results_dir, result_id, improved)
 
     conn = get_conn(db_path)
@@ -190,6 +215,12 @@ def test_results_page_renders_trend_and_fix_snippets(
     assert "Fix Snippets" in response.text
     assert "Allow blocked AI crawlers in robots.txt" in response.text
     assert "Add Schema.org JSON-LD" in response.text
+    assert "Opt out of training" in response.text
+    assert "Gemini Apps" in response.text
+    assert "ai-input=no" in response.text
+    assert "Groups disagree" in response.text
+    assert "Web Bot Auth" in response.text
+    assert "0/1" in response.text
 
 
 def test_history_page_uses_sqlite_records(

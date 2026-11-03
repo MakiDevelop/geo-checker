@@ -1,4 +1,8 @@
-"""GEO rule checks (v4.1.1) - 26 AI crawlers, three-category model, non-compliance warnings."""
+"""GEO rule checks (v4.2) - 28 AI crawlers, three-category model.
+
+Accessibility scores citation access only (search and user-triggered
+crawlers, plus noindex). Training Disallow is a preference, not a penalty.
+"""
 from __future__ import annotations
 
 import re
@@ -130,6 +134,14 @@ _AGENT_MAP: dict[str, dict[str, str]] = {
         "display": "Bingbot", "vendor": "Microsoft",
         "purpose": "search", "category": "search",
     },
+    "googlebot": {
+        "display": "Googlebot", "vendor": "Google",
+        "purpose": "search", "category": "search",
+    },
+    "applebot": {
+        "display": "Applebot", "vendor": "Apple",
+        "purpose": "search", "category": "search",
+    },
 }
 
 # Core crawlers that affect the main GEO score
@@ -138,7 +150,29 @@ _CORE_CRAWLERS = {
     "claudebot", "claude-searchbot", "claude-user",
     "perplexitybot",
     "google-extended", "google-agent", "applebot-extended",
+    "googlebot", "applebot",
 }
+
+# Citation access is search + user-triggered. Training Disallow is recorded
+# and does not reduce the accessibility score.
+_CITATION_CATEGORIES = frozenset({"search", "user-triggered"})
+_TRAINING_KEYS = frozenset({
+    "gptbot", "claudebot",
+    "google_extended", "google-extended",
+    "applebot_extended", "applebot-extended",
+    "meta_externalagent", "meta-externalagent",
+    "amazonbot", "ccbot", "cohere_ai", "cohere-ai", "bytespider",
+})
+_LEGACY_CITATION_KEYS = frozenset({
+    "perplexitybot", "oai_searchbot", "chatgpt_user",
+    "claude_searchbot", "claude_user", "perplexity_user",
+    "google_agent", "gemini_deep_research", "bingbot",
+    "googlebot", "applebot", "duckassistbot", "youbot",
+    "phindbot", "mistralai_user", "mistralai_index",
+    "meta_webindexer", "meta_externalfetcher",
+    "google_cloudvertexbot",
+})
+_USAGE_AI_TRAINING = "__usage_ai-training"
 
 # Legacy key mapping for backward compatibility with stored results
 _LEGACY_KEY_MAP = {
@@ -170,6 +204,7 @@ def _result_key(agent_key: str) -> str:
 class _RobotsGroup:
     agents: list[str]
     rules: list[tuple[str, str]]
+    signals: dict[str, str]
 
 
 def _is_url(source: str) -> bool:
@@ -186,16 +221,33 @@ def _fetch_robots_txt_stub() -> tuple[bool, str]:
     return False, ""
 
 
+def _parse_content_signal(value: str) -> dict[str, str]:
+    """Parse a Content-Signal value into lowercase key/value pairs."""
+    parsed: dict[str, str] = {}
+    for part in value.split(","):
+        if "=" not in part:
+            continue
+        raw_key, raw_val = part.split("=", 1)
+        key = raw_key.strip().lower().replace("_", "-")
+        if key:
+            parsed[key] = raw_val.strip().lower()
+    return parsed
+
+
 def _parse_robots_txt(text: str) -> list[_RobotsGroup]:
     groups: list[_RobotsGroup] = []
     current_agents: list[str] = []
     current_rules: list[tuple[str, str]] = []
+    current_signals: dict[str, str] = {}
 
     def _flush():
-        if current_agents or current_rules:
-            groups.append(_RobotsGroup(current_agents[:], current_rules[:]))
+        if current_agents or current_rules or current_signals:
+            groups.append(
+                _RobotsGroup(current_agents[:], current_rules[:], dict(current_signals))
+            )
             current_agents.clear()
             current_rules.clear()
+            current_signals.clear()
 
     for raw_line in text.splitlines():
         line = raw_line.split("#", 1)[0].strip()
@@ -206,11 +258,13 @@ def _parse_robots_txt(text: str) -> list[_RobotsGroup]:
         key, value = [part.strip() for part in line.split(":", 1)]
         key_lower = key.lower()
         if key_lower == "user-agent":
-            if current_rules:
+            if current_rules or current_signals:
                 _flush()
             current_agents.append(value.lower())
         elif key_lower in {"allow", "disallow"}:
             current_rules.append((key_lower, value))
+        elif key_lower == "content-signal":
+            current_signals.update(_parse_content_signal(value))
     _flush()
     return groups
 
@@ -221,6 +275,108 @@ def _select_group(groups: Iterable[_RobotsGroup], agent: str) -> list[_RobotsGro
     if matched:
         return matched
     return [group for group in groups if "*" in group.agents]
+
+
+def _exact_groups(groups: Iterable[_RobotsGroup], agent: str) -> list[_RobotsGroup]:
+    """Groups that name this agent. Does not fall back to User-agent: *."""
+    agent = agent.lower()
+    return [group for group in groups if agent in group.agents]
+
+
+def _penalizes_citation(key: str, info: dict | None = None) -> bool:
+    """True when a Disallow on this crawler should lower accessibility."""
+    info = info or {}
+    category = info.get("category") or ""
+    if category:
+        return category in _CITATION_CATEGORIES
+    purpose = info.get("purpose") or ""
+    if purpose == "training":
+        return False
+    if purpose == "search":
+        return True
+    norm = key.replace("-", "_")
+    if norm in _TRAINING_KEYS or key in _TRAINING_KEYS:
+        return False
+    return norm in _LEGACY_CITATION_KEYS
+
+
+def _training_preference(groups: list[_RobotsGroup], path: str) -> dict:
+    """Read __usage_ai-training for one path. * does not express a preference."""
+    matched = _exact_groups(groups, _USAGE_AI_TRAINING)
+    if not matched:
+        return {
+            "status": "not_expressed",
+            "token": _USAGE_AI_TRAINING,
+            "gemini_grounding_risk": False,
+        }
+    access = _evaluate_group(matched, path)
+    # A group with no matching rule is allowed under RFC 9309, which the
+    # draft treats as a preference in favor of training for that path.
+    status = "opt_out" if access == "disallow" else "opt_in"
+    explicit_google = bool(_exact_groups(groups, "google-extended"))
+    return {
+        "status": status,
+        "token": _USAGE_AI_TRAINING,
+        "path_access": access,
+        "gemini_grounding_risk": status == "opt_out" and not explicit_google,
+    }
+
+
+def _content_signals_report(groups: list[_RobotsGroup]) -> dict:
+    """Report Content-Signal preferences. They do not change the GEO score."""
+    found = [
+        {"agents": group.agents, "signals": group.signals}
+        for group in groups
+        if group.signals
+    ]
+    if not found:
+        return {"present": False}
+    star = next((item for item in found if "*" in item["agents"]), None)
+    chosen = star["signals"] if star else found[0]["signals"]
+    signatures = {tuple(sorted(item["signals"].items())) for item in found}
+    return {
+        "present": True,
+        "search": chosen.get("search"),
+        "ai_input": chosen.get("ai-input"),
+        "ai_train": chosen.get("ai-train"),
+        "use": chosen.get("use"),
+        "conflict": len(signatures) > 1,
+    }
+
+
+def _crawler_entry(info: dict, status: str) -> dict:
+    entry = {
+        "status": status,
+        "display": info["display"],
+        "vendor": info["vendor"],
+        "purpose": info["purpose"],
+        "category": info.get("category", ""),
+    }
+    if "compliance" in info:
+        entry["compliance"] = info["compliance"]
+    if "bot_type" in info:
+        entry["bot_type"] = info["bot_type"]
+    return entry
+
+
+def _inverted_policy(crawlers: dict) -> dict | None:
+    """Training explicitly allowed while a citation crawler is Disallow."""
+    training_allowed: list[str] = []
+    citation_blocked: list[str] = []
+    for key, info in crawlers.items():
+        category = info.get("category") or ""
+        purpose = info.get("purpose") or ""
+        is_training = category == "training" or purpose == "training"
+        if is_training and info.get("status") == "allow":
+            training_allowed.append(info.get("display", key))
+        elif _penalizes_citation(key, info) and info.get("status") == "disallow":
+            citation_blocked.append(info.get("display", key))
+    if training_allowed and citation_blocked:
+        return {
+            "training_allowed": training_allowed,
+            "citation_blocked": citation_blocked,
+        }
+    return None
 
 
 def _evaluate_group(groups: Iterable[_RobotsGroup], path: str) -> str:
@@ -289,7 +445,9 @@ def _ai_crawler_access(
 
     Dynamically checks all crawlers in _AGENT_MAP. Returns a dict with:
     - robots_txt_found: bool
-    - crawlers: dict of {key: {status, display, vendor, purpose}}
+    - crawlers: dict of {key: {status, display, vendor, purpose, category}}
+    - training_preference: __usage_ai-training for this path (not a crawler)
+    - content_signals: Content-Signal report, not scored
     - Legacy flat keys (gptbot, claudebot, etc.) for backward compat
     - meta_robots, x_robots_tag, notes
     """
@@ -297,24 +455,14 @@ def _ai_crawler_access(
 
     if not _is_url(url):
         crawlers = {}
-        for key, info in _AGENT_MAP.items():
-            rk = _result_key(key)
-            entry = {
-                "status": default_status,
-                "display": info["display"],
-                "vendor": info["vendor"],
-                "purpose": info["purpose"],
-            }
-            if "category" in info:
-                entry["category"] = info["category"]
-            if "compliance" in info:
-                entry["compliance"] = info["compliance"]
-            if "bot_type" in info:
-                entry["bot_type"] = info["bot_type"]
-            crawlers[rk] = entry
+        for _key, info in _AGENT_MAP.items():
+            rk = _result_key(_key)
+            crawlers[rk] = _crawler_entry(info, default_status)
         result = {
             "robots_txt_found": False,
             "crawlers": crawlers,
+            "training_preference": _training_preference([], "/"),
+            "content_signals": _content_signals_report([]),
             "meta_robots": _extract_meta_robots(html),
             "x_robots_tag": _extract_x_robots_from_headers({}),
             "notes": "Non-URL input; robots.txt not checked.",
@@ -350,12 +498,7 @@ def _ai_crawler_access(
             )
         else:
             status = default_status
-        crawlers[rk] = {
-            "status": status,
-            "display": display,
-            "vendor": info["vendor"],
-            "purpose": info["purpose"],
-        }
+        crawlers[rk] = _crawler_entry(info, status)
 
     meta_robots = _extract_meta_robots(html)
     x_robots = _extract_x_robots_from_headers(resp_headers)
@@ -380,6 +523,8 @@ def _ai_crawler_access(
     result = {
         "robots_txt_found": found,
         "crawlers": crawlers,
+        "training_preference": _training_preference(groups, path),
+        "content_signals": _content_signals_report(groups),
         "meta_robots": meta_robots,
         "x_robots_tag": x_robots,
         "is_cloudflare": is_cloudflare,
@@ -401,15 +546,12 @@ def _draft_mode_ai_access() -> dict:
     crawlers = {}
     for key, info in _AGENT_MAP.items():
         rk = _result_key(key)
-        crawlers[rk] = {
-            "status": "unspecified",
-            "display": info["display"],
-            "vendor": info["vendor"],
-            "purpose": info["purpose"],
-        }
+        crawlers[rk] = _crawler_entry(info, "unspecified")
     result: dict = {
         "robots_txt_found": False,
         "crawlers": crawlers,
+        "training_preference": _training_preference([], "/"),
+        "content_signals": _content_signals_report([]),
         "meta_robots": {
             "content": "", "noindex": False, "nofollow": False,
         },
@@ -552,7 +694,10 @@ _QA_PATTERNS = [
         r"^(what|how|why|when|where|who|which|can|does|is|are|do|will|should)\s+.+\?",
         re.IGNORECASE,
     ),
-    re.compile(r"^.+\?\s*$"),  # Any sentence ending with ?
+    re.compile(r"^.+[?？]\s*$"),
+    re.compile(
+        r"^(什麼|什么|如何|為什麼|为什么|怎麼|怎么|為何|为何|是否|能不能|會不會|会不会|哪裡|哪里|哪些|誰|谁)"
+    ),
 ]
 
 
@@ -825,44 +970,47 @@ def _calculate_citation_potential(parsed: dict, qa_structure: dict, link_quality
 
 
 def _score_accessibility(ai_access: dict, blockers: list[str]) -> int:
-    """
-    Calculate accessibility score (0-40 points).
-    Measures how accessible content is to AI crawlers.
-    Core crawlers have higher penalty; extended crawlers minor.
-    Max crawler penalty capped at 30 to leave room for other factors.
-    """
-    score = 40  # Start with full points
+    """Accessibility (0-40). Citation Disallow, noindex, and nofollow only.
 
-    # Read from new crawlers dict, fallback to legacy flat keys
+    Search and user-triggered Disallow lower the score. Training Disallow
+    does not. ``blockers`` stay on the signature for callers; they are
+    structure and quality warnings, not an accessibility penalty.
+    Core citation crawlers are -5; other citation crawlers are -1.
+    The crawler penalty is capped at 30.
+    """
+    del blockers
+    score = 40
+
     crawlers = ai_access.get("crawlers", {})
     crawler_penalty = 0
     if crawlers:
-        for rk, info in crawlers.items():
-            if info.get("status") == "disallow":
-                agent_key = rk.replace("_", "-")
-                if agent_key in _CORE_CRAWLERS:
-                    crawler_penalty += 5
-                else:
-                    crawler_penalty += 1
+        items = (
+            (rk, info)
+            for rk, info in crawlers.items()
+            if isinstance(info, dict) and info.get("status") == "disallow"
+        )
     else:
-        # Legacy format fallback (flat keys)
-        for key in ("gptbot", "claudebot", "claude_searchbot",
-                     "perplexitybot", "google_extended", "google_agent"):
-            if ai_access.get(key) == "disallow":
-                crawler_penalty += 5
-    # Cap crawler penalty at 30 to avoid over-saturation
+        items = (
+            (key, {})
+            for key in _LEGACY_CITATION_KEYS
+            if ai_access.get(key) == "disallow"
+        )
+    for rk, info in items:
+        if not _penalizes_citation(rk, info):
+            continue
+        agent_key = rk.replace("_", "-")
+        if agent_key in _CORE_CRAWLERS:
+            crawler_penalty += 5
+        else:
+            crawler_penalty += 1
     score -= min(30, crawler_penalty)
 
-    # Check meta robots / X-Robots-Tag
     meta_robots = ai_access.get("meta_robots", {})
     x_robots = ai_access.get("x_robots_tag", {})
     if meta_robots.get("noindex") or x_robots.get("noindex"):
         score -= 15
     if meta_robots.get("nofollow") or x_robots.get("nofollow"):
         score -= 5
-
-    # Deduct for blockers
-    score -= len(blockers) * 5
 
     return max(0, score)
 
@@ -1088,19 +1236,22 @@ def _generate_summary(
         crawlers = ai_access.get("crawlers", {})
         if crawlers:
             blocked_crawlers = [
-                info["display"]
-                for info in crawlers.values()
-                if info.get("status") == "disallow"
+                info.get("display", key)
+                for key, info in crawlers.items()
+                if isinstance(info, dict)
+                and info.get("status") == "disallow"
+                and _penalizes_citation(key, info)
             ]
         else:
-            # Legacy format fallback
             legacy_names = {
-                "gptbot": "GPTBot",
-                "claudebot": "ClaudeBot",
-                "claude_searchbot": "Claude-SearchBot",
                 "perplexitybot": "PerplexityBot",
-                "google_extended": "Google-Extended",
+                "oai_searchbot": "OAI-SearchBot",
+                "chatgpt_user": "ChatGPT-User",
+                "claude_searchbot": "Claude-SearchBot",
+                "claude_user": "Claude-User",
                 "google_agent": "Google-Agent",
+                "googlebot": "Googlebot",
+                "applebot": "Applebot",
             }
             blocked_crawlers = [
                 name for key, name in legacy_names.items()
@@ -1112,6 +1263,21 @@ def _generate_summary(
                 "key": "crawlers_blocked",
                 "crawlers": blocked_crawlers,
             })
+
+        inverted = _inverted_policy(crawlers) if crawlers else None
+        if inverted:
+            issues["critical"].append({
+                "key": "inverted_crawler_policy",
+                "crawlers": inverted["citation_blocked"],
+            })
+
+        pref = ai_access.get("training_preference") or {}
+        if pref.get("status") == "opt_out" and pref.get("gemini_grounding_risk"):
+            issues["warning"].append({"key": "gemini_grounding_risk"})
+
+        signals = ai_access.get("content_signals") or {}
+        if signals.get("ai_input") == "no":
+            issues["warning"].append({"key": "content_signal_ai_input"})
 
         meta_robots = ai_access.get("meta_robots", {})
         if meta_robots.get("noindex"):

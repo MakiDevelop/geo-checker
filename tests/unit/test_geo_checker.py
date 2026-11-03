@@ -274,19 +274,22 @@ class TestGeoScoreCalculation:
             "crawlers": {
                 "gptbot": {
                     "status": "disallow", "display": "GPTBot",
-                    "vendor": "OpenAI", "purpose": "both",
+                    "vendor": "OpenAI", "purpose": "training",
+                    "category": "training",
                 },
                 "claudebot": {
                     "status": "disallow",
                     "display": "ClaudeBot",
                     "vendor": "Anthropic",
-                    "purpose": "both",
+                    "purpose": "training",
+                    "category": "training",
                 },
                 "perplexitybot": {
-                    "status": "allow",
+                    "status": "disallow",
                     "display": "PerplexityBot",
                     "vendor": "Perplexity",
                     "purpose": "search",
+                    "category": "search",
                 },
                 "google_extended": {
                     "status": "allow",
@@ -362,11 +365,11 @@ class TestAccessibilityScoring:
         assert score == 40
 
     def test_one_crawler_blocked(self):
-        """One blocked core crawler = -5 points."""
+        """One blocked citation crawler = -5 points. Training Disallow is not."""
         ai_access = {
-            "gptbot": "disallow",
+            "gptbot": "allow",
             "claudebot": "allow",
-            "perplexitybot": "allow",
+            "perplexitybot": "disallow",
             "google_extended": "allow",
             "meta_robots": {"noindex": False, "nofollow": False},
             "x_robots_tag": {"noindex": False, "nofollow": False},
@@ -374,8 +377,21 @@ class TestAccessibilityScoring:
         score = _score_accessibility(ai_access, [])
         assert score == 35
 
+    def test_training_disallow_does_not_reduce_score(self):
+        """Blocking training crawlers leaves accessibility at 40."""
+        ai_access = {
+            "gptbot": "disallow",
+            "claudebot": "disallow",
+            "perplexitybot": "allow",
+            "google_extended": "disallow",
+            "meta_robots": {"noindex": False, "nofollow": False},
+            "x_robots_tag": {"noindex": False, "nofollow": False},
+        }
+        score = _score_accessibility(ai_access, [])
+        assert score == 40
+
     def test_all_crawlers_blocked(self):
-        """All 4 legacy crawlers blocked = -20 points."""
+        """Only the citation crawler among the legacy four is penalized."""
         ai_access = {
             "gptbot": "disallow",
             "claudebot": "disallow",
@@ -385,7 +401,7 @@ class TestAccessibilityScoring:
             "x_robots_tag": {"noindex": False, "nofollow": False},
         }
         score = _score_accessibility(ai_access, [])
-        assert score == 20
+        assert score == 35
 
     def test_noindex_penalty(self):
         """noindex = -15 points."""
@@ -427,7 +443,7 @@ class TestAccessibilityScoring:
         assert score == 25
 
     def test_blocker_penalty(self):
-        """Each blocker = -5 points."""
+        """Content blockers are warnings and do not reduce accessibility."""
         ai_access = {
             "gptbot": "allow",
             "claudebot": "allow",
@@ -437,15 +453,19 @@ class TestAccessibilityScoring:
             "x_robots_tag": {"noindex": False, "nofollow": False},
         }
         score = _score_accessibility(ai_access, ["blocker1", "blocker2"])
-        assert score == 30
+        assert score == 40
 
     def test_combined_penalties_floor_at_zero(self):
         """Score should not go below 0."""
         ai_access = {
-            "gptbot": "disallow",
-            "claudebot": "disallow",
             "perplexitybot": "disallow",
-            "google_extended": "disallow",
+            "oai_searchbot": "disallow",
+            "chatgpt_user": "disallow",
+            "claude_searchbot": "disallow",
+            "claude_user": "disallow",
+            "google_agent": "disallow",
+            "googlebot": "disallow",
+            "applebot": "disallow",
             "meta_robots": {"noindex": True, "nofollow": True},
             "x_robots_tag": {"noindex": True, "nofollow": True},
         }

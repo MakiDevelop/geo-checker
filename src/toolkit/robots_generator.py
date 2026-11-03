@@ -42,6 +42,10 @@ _SEARCH_CRAWLERS = [
      "note": "Vertex AI Agents site-owner-requested crawl"},
     {"ua": "Bingbot", "vendor": "Microsoft",
      "note": "Bing / Copilot / AI Overviews retrieval"},
+    {"ua": "Googlebot", "vendor": "Google",
+     "note": "Google Search and AI Overviews"},
+    {"ua": "Applebot", "vendor": "Apple",
+     "note": "Apple Search / Siri"},
 ]
 
 _USER_TRIGGERED = [
@@ -126,6 +130,15 @@ def generate_robots_txt(
         lines.append(f"User-agent: {t['ua']}")
         lines.append("Disallow: /" if not allow_training else "Allow: /")
         lines.append("")
+
+    # Policy token, not a crawler. User-agent: * does not express this preference.
+    lines.append("# Cross-vendor: __usage_ai-training")
+    lines.append("# draft-kelley-aipref-training-preference-signal-00")
+    lines.append("# (2026-10-30, expires 2027-05-03). Individual draft, not an RFC.")
+    lines.append("# Keep the per-vendor rules above until vendors read this token.")
+    lines.append("User-agent: __usage_ai-training")
+    lines.append("Disallow: /" if not allow_training else "Allow: /")
+    lines.append("")
 
     # Search/retrieval crawlers
     lines.append("# === Search/Retrieval Crawlers (allow for AI answer visibility) ===")

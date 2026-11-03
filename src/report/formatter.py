@@ -8,7 +8,17 @@ OutputFormat = Literal["cli", "json", "markdown"]
 
 # Issue key to human-readable message mapping
 _ISSUE_MESSAGES = {
-    "crawlers_blocked": "AI crawlers are blocked by robots.txt",
+    "crawlers_blocked": "Search or user-triggered crawlers are blocked by robots.txt",
+    "inverted_crawler_policy": (
+        "Training is allowed while search or user-triggered crawlers are blocked"
+    ),
+    "gemini_grounding_risk": (
+        "Training opt-out has no explicit Google-Extended rule "
+        "(Gemini Apps grounding, planned 2027)"
+    ),
+    "content_signal_ai_input": (
+        "Content-Signal ai-input=no asks live AI answers not to use this page"
+    ),
     "noindex_set": "Page has noindex directive - AI cannot index",
     "no_schema": "No Schema.org structured data found",
     "weak_entry": "Weak narrative entry (missing H1/H2 or meta description)",
@@ -54,6 +64,33 @@ _FIX_MESSAGES = {
     "add_author_info": "Add author info (JSON-LD Author or meta author)",
     "improve_alt_text": "Add descriptive alt text to images",
 }
+
+
+def _preference_lines(ai_access: dict) -> list[str]:
+    """Training preference and Content-Signal. Neither changes the GEO score."""
+    lines: list[str] = []
+    pref = ai_access.get("training_preference") or {}
+    if pref:
+        status = pref.get("status", "not_expressed")
+        lines.append(f"  Training preference (__usage_ai-training): {status}")
+        if pref.get("gemini_grounding_risk"):
+            lines.append(
+                "  No explicit Google-Extended group. Google plans to treat this"
+                " opt-out as Google-Extended Disallow in 2027 (Gemini Apps grounding)."
+            )
+    signals = ai_access.get("content_signals") or {}
+    if signals.get("present"):
+        parts = (
+            f"search={signals.get('search') or '-'}",
+            f"ai-input={signals.get('ai_input') or '-'}",
+            f"ai-train={signals.get('ai_train') or '-'}",
+            f"use={signals.get('use') or '-'}",
+        )
+        conflict = " (groups disagree)" if signals.get("conflict") else ""
+        lines.append("  Content-Signal: " + ", ".join(parts) + conflict)
+    if lines:
+        lines.insert(0, "")
+    return lines
 
 
 def format_report(results: dict, output: OutputFormat = "cli") -> str:
@@ -139,7 +176,7 @@ def _format_cli(results: dict) -> str:
 
     lines.append("")
 
-    # AI Crawler Access (dynamic — 26 crawlers, 3 categories)
+    # AI Crawler Access (dynamic — 28 crawlers, 3 categories)
     ai_access = geo.get("ai_crawler_access", {})
     lines.append("[bold]AI Crawler Access:[/bold]")
 
@@ -154,7 +191,7 @@ def _format_cli(results: dict) -> str:
             elif status == "disallow":
                 s = "[red]✗ blocked[/red]"
             else:
-                s = "[yellow]? unspecified[/yellow]"
+                s = "[yellow]? not set (usually allowed)[/yellow]"
             label = f"{name} ({vendor})" if vendor else name
             lines.append(f"  {label:30} {s}")
     else:
@@ -171,9 +208,10 @@ def _format_cli(results: dict) -> str:
             elif status == "disallow":
                 s = "[red]✗ blocked[/red]"
             else:
-                s = "[yellow]? unspecified[/yellow]"
+                s = "[yellow]? not set (usually allowed)[/yellow]"
             lines.append(f"  {name:18} {s}")
 
+    lines.extend(_preference_lines(ai_access))
     lines.append("")
 
     # Issues summary
@@ -186,7 +224,7 @@ def _format_cli(results: dict) -> str:
         for issue in critical:
             key = issue.get("key", "unknown")
             msg = _ISSUE_MESSAGES.get(key, key)
-            if key == "crawlers_blocked":
+            if key in {"crawlers_blocked", "inverted_crawler_policy"}:
                 crawlers_list = ", ".join(issue.get("crawlers", []))
                 msg = f"{msg}: {crawlers_list}"
             lines.append(f"  [red]✗[/red] {msg}")
@@ -309,6 +347,7 @@ def _format_markdown(results: dict) -> str:
             e = "✅" if status == "allow" else "❌" if status == "disallow" else "❓"
             lines.append(f"| {name} | — | — | {e} {status} |")
 
+    lines.extend(_preference_lines(ai_access))
     lines.append("")
 
     # Issues
@@ -329,7 +368,7 @@ def _format_markdown(results: dict) -> str:
         for issue in critical:
             key = issue.get("key", "unknown")
             msg = _ISSUE_MESSAGES.get(key, key)
-            if key == "crawlers_blocked":
+            if key in {"crawlers_blocked", "inverted_crawler_policy"}:
                 crawlers_list = ", ".join(issue.get("crawlers", []))
                 msg = f"{msg}: {crawlers_list}"
             lines.append(f"- ❌ {msg}")

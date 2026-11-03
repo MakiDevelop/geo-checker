@@ -264,7 +264,7 @@
                 {% for issue in summary.issues.critical %}
                 <li class="issue-item">
                   {% set ikey = issue.key if issue is mapping else issue %}
-                  <span class="issue-text">{{ t.get("issue." ~ ikey, ikey) }}</span>
+                  <span class="issue-text">{{ t.get("issue." ~ ikey, ikey) }}{% if issue is mapping and issue.crawlers %}：{{ issue.crawlers | join("、") }}{% endif %}</span>
                   {% if t.get("guide." ~ ikey ~ ".desc") %}
                   <details class="issue-guide">
                     <summary>{{ t["guide.how_to_fix"] }}</summary>
@@ -297,7 +297,7 @@
                 {% for issue in summary.issues.warning %}
                 <li class="issue-item">
                   {% set ikey = issue.key if issue is mapping else issue %}
-                  <span class="issue-text">{{ t.get("issue." ~ ikey, ikey) }}</span>
+                  <span class="issue-text">{{ t.get("issue." ~ ikey, ikey) }}{% if issue is mapping and issue.crawlers %}：{{ issue.crawlers | join("、") }}{% endif %}</span>
                   {% if t.get("guide." ~ ikey ~ ".desc") %}
                   <details class="issue-guide">
                     <summary>{{ t["guide.how_to_fix"] }}</summary>
@@ -365,7 +365,7 @@
               {% set crawlers_dict = crawler.get("crawlers", {}) if crawler is mapping else {} %}
               {% if crawlers_dict %}
               <div class="crawler-grid">
-                {% set core_keys = ["gptbot", "oai_searchbot", "chatgpt_user", "claudebot", "claude_searchbot", "claude_user", "perplexitybot", "google_extended", "google_agent", "applebot_extended"] %}
+                {% set core_keys = ["gptbot", "oai_searchbot", "chatgpt_user", "claudebot", "claude_searchbot", "claude_user", "perplexitybot", "google_extended", "google_agent", "applebot_extended", "googlebot", "applebot"] %}
                 {% for key, info in crawlers_dict.items() %}
                 <div class="crawler-item{% if key in core_keys %} crawler-core{% endif %}">
                   <div class="crawler-info">
@@ -378,7 +378,7 @@
                     {% elif info.status == "disallow" %}
                       <span class="status-icon">&#10060;</span>{{ t["crawler.status.disallow"] }}
                     {% else %}
-                      <span class="status-icon">&#8212;</span>{{ t["crawler.status.unspecified"] }}
+                      <span class="status-icon">&#8212;</span>{{ t.get("crawler.status.unspecified.note", t["crawler.status.unspecified"]) }}
                     {% endif %}
                   </div>
                 </div>
@@ -398,7 +398,7 @@
                     {% elif crawler[bot_key] == "disallow" %}
                       <span class="status-icon">&#10060;</span>{{ t["crawler.status.disallow"] }}
                     {% else %}
-                      <span class="status-icon">&#8212;</span>{{ t["crawler.status.unspecified"] }}
+                      <span class="status-icon">&#8212;</span>{{ t.get("crawler.status.unspecified.note", t["crawler.status.unspecified"]) }}
                     {% endif %}
                   </div>
                 </div>
@@ -418,6 +418,35 @@
                 <div>{{ crawler.meta_robots.content or t["crawler.meta_robots.none"] }}</div>
                 <div class="meta-label">{{ t["crawler.x_robots_tag"] }}</div>
                 <div>{{ crawler.x_robots_tag.value or t["crawler.x_robots_tag.none"] }}</div>
+                {% if crawler.training_preference is defined %}
+                {% set pref = crawler.training_preference %}
+                <div class="meta-label">{{ t.get("crawler.training_preference", "AI training preference") }}</div>
+                <div>
+                  {% if pref.status == "opt_out" %}
+                    {{ t.get("crawler.training_preference.opt_out", "Opt out of training") }}
+                  {% elif pref.status == "opt_in" %}
+                    {{ t.get("crawler.training_preference.opt_in", "Allows training") }}
+                  {% else %}
+                    {{ t.get("crawler.training_preference.not_expressed", "Not expressed") }}
+                  {% endif %}
+                  {% if pref.gemini_grounding_risk %}
+                  <div class="subtitle">{{ t.get("crawler.training_preference.gemini_risk", "") }}</div>
+                  {% endif %}
+                </div>
+                {% endif %}
+                {% set signals = crawler.content_signals if crawler.content_signals is defined else {} %}
+                {% if signals.present %}
+                <div class="meta-label">{{ t.get("crawler.content_signal", "Content-Signal") }}</div>
+                <div>
+                  search={{ signals.search or "—" }},
+                  ai-input={{ signals.ai_input or "—" }},
+                  ai-train={{ signals.ai_train or "—" }},
+                  use={{ signals.use or "—" }}
+                  {% if signals.conflict %}
+                  <div class="subtitle">{{ t.get("crawler.content_signal.conflict", "Groups disagree") }}</div>
+                  {% endif %}
+                </div>
+                {% endif %}
               </div>
               {% if crawler.notes %}
               <p class="subtitle" style="margin-top: 12px;">{{ crawler.notes }}</p>
@@ -704,7 +733,19 @@
                     <span class="status-muted">—</span> {{ t.get("extended.llms_txt.none", "Not found") }}
                   {% endif %}
                 </div>
-                <div class="extended-score">{{ llms.score|default(0) }}/{{ llms.max_score|default(2) }}</div>
+                <div class="extended-score">{{ llms.score|default(0) }}/{{ llms.max_score|default(1) }}</div>
+              </div>
+
+              {% set wba = ext.web_bot_auth if ext.web_bot_auth is defined else {} %}
+              <div class="extended-item">
+                <div class="extended-label">{{ t.get("extended.web_bot_auth", "Web Bot Auth") }}</div>
+                <div class="extended-value">
+                  {% if wba.found %}
+                    <span class="status-icon">&#10004;</span> {{ t.get("extended.web_bot_auth.found", "Signature directory found") }}
+                  {% else %}
+                    <span class="status-muted">—</span> {{ t.get("extended.web_bot_auth.none", "Not found") }}
+                  {% endif %}
+                </div>
               </div>
             </div>
 

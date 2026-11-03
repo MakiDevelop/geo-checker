@@ -21,6 +21,13 @@ def test_generate_fixes_returns_expected_snippets() -> None:
                     "vendor": "Anthropic",
                     "purpose": "both",
                 },
+                "perplexitybot": {
+                    "status": "disallow",
+                    "display": "PerplexityBot",
+                    "vendor": "Perplexity",
+                    "purpose": "search",
+                    "category": "search",
+                },
             },
             "meta_robots": {
                 "content": "noindex, nofollow",
@@ -67,3 +74,37 @@ def test_generate_fixes_returns_expected_snippets() -> None:
     )
     assert any("<script type=\"application/ld+json\">" in item.code_snippet for item in fixes)
     assert any(item.file_hint == "nginx.conf" for item in fixes)
+
+
+def test_training_only_disallow_does_not_request_allow() -> None:
+    geo_result = {
+        "ai_crawler_access": {
+            "crawlers": {
+                "gptbot": {
+                    "status": "disallow",
+                    "display": "GPTBot",
+                    "purpose": "training",
+                    "category": "training",
+                },
+                "claudebot": {
+                    "status": "disallow",
+                    "display": "ClaudeBot",
+                    "purpose": "both",
+                },
+            },
+            "meta_robots": {"content": "", "noindex": False, "nofollow": False},
+            "x_robots_tag": {"value": "", "noindex": False, "nofollow": False},
+        }
+    }
+    parsed = {
+        "url": "https://example.com/guide",
+        "meta": {"title": "Example Guide", "description": "Already described."},
+        "content": {"headings": [], "paragraphs": ["A complete opening paragraph."]},
+        "stats": {"word_count": 420},
+        "schema_org": {"available": True, "types_found": ["Article"]},
+        "freshness": {"has_dates": True},
+        "author_info": {"has_author": True},
+    }
+    fixes = generate_fixes(geo_result, parsed, url=parsed["url"])
+    titles = [item.title for item in fixes]
+    assert "Allow blocked AI crawlers in robots.txt" not in titles
