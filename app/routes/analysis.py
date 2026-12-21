@@ -664,7 +664,7 @@ def llms_txt() -> Response:
 ## Contact
 
 - Website: https://ai.chiba.tw
-- Built by Maki Chiang
+- Built by 千葉熊工作室有限公司
 """
     return Response(content=content, media_type="text/plain")
 
